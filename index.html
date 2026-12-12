@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Ridgeworks • Mill Valley</title>
-<meta name="description" content="Drive a wheel loader, move soil and repair three mountain roads. Play Ridgeworks free in your browser.">
+<meta name="description" content="Drive a tracked bulldozer or a wheel loader, move soil and repair three mountain roads. Play Ridgeworks free in your browser.">
 <meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
 <meta name="theme-color" content="#142631">
 <link rel="icon" href="icon.svg">
@@ -16,31 +16,76 @@ h1{display:flex;align-items:center;gap:10px;font:clamp(40px,9vw,72px)/1 Barlow,s
 img{width:1.45em}progress{appearance:none;width:92%;height:6px;margin:20px 0;background:#415961;border:0;accent-color:#ffca37}
 progress::-webkit-progress-bar{background:#415961}progress::-webkit-progress-value{background:#ffca37}
 p{color:#e3edf0;margin:0 0 28px}a{color:#ffca37}small{position:absolute;bottom:22px;font-size:12px}
+#pads{position:fixed;inset:auto 0 0;display:flex;justify-content:space-between;padding:0 2vw 2vh;pointer-events:none}
+#pads[hidden]{display:none}
+#pads div{display:grid;grid-template-columns:repeat(2,1fr);gap:5px}
+#pads button{background:#11232eee;border:1px solid #cbdadd66;color:white;border-radius:9px;font:600 clamp(12px,2vw,17px) system-ui;padding:0;width:clamp(57px,11vw,96px);height:clamp(39px,10vh,66px);pointer-events:auto;touch-action:none;user-select:none;-webkit-user-select:none}
+#pads button.active{color:#12232e;background:#ffca37}
 </style>
 </head>
 <body>
 <canvas id="canvas" tabindex="0" aria-label="Ridgeworks"></canvas>
+<aside id="pads" hidden>
+  <div><button data-bit="0">Drive</button><button data-bit="1">Reverse</button>
+       <button data-bit="2">↶ Left</button><button data-bit="3">Right ↷</button></div>
+  <div><button data-bit="14">Float</button><button data-bit="15">Swap</button>
+       <button data-bit="6">Tilt L</button><button data-bit="7">Tilt R</button>
+       <button data-bit="4">Lower</button><button data-bit="5">Lift</button></div>
+</aside>
 <main id="loading">
   <h1><img src="icon.svg" alt="">RIDGEWORKS</h1>
   <progress id="bar"></progress>
   <p id="status" role="status">Loading Mill Valley…</p>
-  <a href="lite/">Play the lightweight version</a>
+  <a href="lite/">Play the classic loader edition</a>
   <small>Built with <a href="https://godotengine.org/license/">Godot</a> and Rust</small>
 </main>
 <script src="index.js"></script>
 <script>
 async function play(){
-  if (matchMedia('(pointer: coarse)').matches || !window.WebAssembly) {
+  if (!window.WebAssembly) {
     location.replace('lite/');
     return;
   }
-  const config = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":905104,"index.wasm":38034280},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
+  const pads = document.getElementById('pads');
+  const touch = matchMedia('(pointer: coarse)').matches;
+  const held = new Map();
+  let tapped = 0;
+  document.addEventListener('contextmenu', e=>e.preventDefault());
+  for (const button of pads.querySelectorAll('button')) {
+    button.onpointerdown=e=>{
+      e.preventDefault();
+      button.setPointerCapture(e.pointerId);
+      button.classList.add('active');
+      const bit=1<<Number(button.dataset.bit);
+      held.set(e.pointerId,bit);
+      tapped |= bit;
+    };
+    button.onlostpointercapture=button.onpointercancel=button.onpointerup=e=>{
+      held.delete(e.pointerId);
+      button.classList.remove('active');
+    };
+  }
+  function release(){
+    held.clear();tapped=0;
+    for(const b of pads.querySelectorAll('button'))b.classList.remove('active');
+  }
+  window.addEventListener('blur',release);
+  const config = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":1151880,"index.wasm":38034280},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
   if (!window.isSecureContext) config.args.push("--audio-driver","Dummy");
   const engine = new Engine(config);
-  const response = await fetch('terrain.wasm');
+  const baseFetch = window.fetch.bind(window);
+  window.fetch=(resource,options)=>baseFetch(typeof resource==='string' && resource.endsWith('index.pck') ? resource+'?dozer=2' : resource,options);
+  const response = await fetch('terrain.wasm?dozer=2');
   if (!response.ok) throw new Error('Could not load the terrain engine');
   const {instance:{exports:sim}} = await WebAssembly.instantiate(await response.arrayBuffer());
   window.ridgeworks = {
+    touch,
+    menu(open){release();pads.hidden=open || !touch},
+    input(){
+      let mask=tapped;tapped=0;
+      for(const bit of held.values())mask |= bit;
+      return mask;
+    },
     step: sim.step,reset:sim.reset,dirty:sim.dirty,
     read(kind,id){
       const ptr=sim.read(kind,id);
@@ -48,15 +93,15 @@ async function play(){
     },
     restore(encoded){
       const data=Uint8Array.from(atob(encoded),c=>c.charCodeAt(0));
-      if(data.length>400000)return false;
+      if(data.length>2000000)return false;
       const ptr=sim.reserve(data.length);
       new Uint8Array(sim.memory.buffer,ptr,data.length).set(data);
       return Boolean(sim.restore());
     },
-    ready(){document.getElementById('loading')?.remove();document.getElementById('canvas').focus()}
+    ready(){pads.hidden=!touch;document.getElementById('loading')?.remove();document.getElementById('canvas').focus()}
   };
   await engine.startGame({onProgress(current,total){
-    if(total>0)document.getElementById('bar').value=current/total;
+    const bar=document.getElementById('bar'); if(bar && total>0)bar.value=current/total;
   }});
 }
 play().catch(err=>{
