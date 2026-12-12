@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Ridgeworks • Mill Valley</title>
+<meta name="description" content="Drive a wheel loader, move soil and repair three mountain roads. Play Ridgeworks free in your browser.">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<meta name="theme-color" content="#142631">
+<link rel="icon" href="icon.svg">
+<style>
+@font-face{font-family:Barlow;src:url(brand.ttf)}
+:root{background:#142631;color:#f8f9f4;font:16px system-ui,sans-serif}
+body{margin:0;overflow:hidden} canvas{display:block;outline:none}
+main{position:fixed;inset:0;display:grid;place-content:center;justify-items:center;background:linear-gradient(120deg,#172e38,#10202a)}
+h1{display:flex;align-items:center;gap:10px;font:clamp(40px,9vw,72px)/1 Barlow,sans-serif;margin:0}
+img{width:1.45em}progress{appearance:none;width:92%;height:6px;margin:20px 0;background:#415961;border:0;accent-color:#ffca37}
+progress::-webkit-progress-bar{background:#415961}progress::-webkit-progress-value{background:#ffca37}
+p{color:#e3edf0;margin:0 0 28px}a{color:#ffca37}small{position:absolute;bottom:22px;font-size:12px}
+</style>
+</head>
+<body>
+<canvas id="canvas" tabindex="0" aria-label="Ridgeworks"></canvas>
+<main id="loading">
+  <h1><img src="icon.svg" alt="">RIDGEWORKS</h1>
+  <progress id="bar"></progress>
+  <p id="status" role="status">Loading Mill Valley…</p>
+  <a href="lite/">Play the lightweight version</a>
+  <small>Built with <a href="https://godotengine.org/license/">Godot</a> and Rust</small>
+</main>
+<script src="index.js"></script>
+<script>
+async function play(){
+  if (matchMedia('(pointer: coarse)').matches || !window.WebAssembly) {
+    location.replace('lite/');
+    return;
+  }
+  const config = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":905104,"index.wasm":38034280},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
+  if (!window.isSecureContext) config.args.push("--audio-driver","Dummy");
+  const engine = new Engine(config);
+  const response = await fetch('terrain.wasm');
+  if (!response.ok) throw new Error('Could not load the terrain engine');
+  const {instance:{exports:sim}} = await WebAssembly.instantiate(await response.arrayBuffer());
+  window.ridgeworks = {
+    step: sim.step,reset:sim.reset,dirty:sim.dirty,
+    read(kind,id){
+      const ptr=sim.read(kind,id);
+      return new Uint8Array(sim.memory.buffer,ptr,sim.size()).slice();
+    },
+    restore(encoded){
+      const data=Uint8Array.from(atob(encoded),c=>c.charCodeAt(0));
+      if(data.length>400000)return false;
+      const ptr=sim.reserve(data.length);
+      new Uint8Array(sim.memory.buffer,ptr,data.length).set(data);
+      return Boolean(sim.restore());
+    },
+    ready(){document.getElementById('loading')?.remove();document.getElementById('canvas').focus()}
+  };
+  await engine.startGame({onProgress(current,total){
+    if(total>0)document.getElementById('bar').value=current/total;
+  }});
+}
+play().catch(err=>{
+  console.error(err);
+  document.getElementById('status').textContent="Your browser couldn't start the full game.";
+});
+</script>
+</body></html>
+
